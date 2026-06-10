@@ -230,3 +230,87 @@ body {
   96% { opacity: 0.5; }
   97% { opacity: 1; }
 }
+
+@keyframes pulse-slow {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+.animate-pulse-slow {
+  animation: pulse-slow 3s ease-in-out infinite;
+}
+
+@keyframes audit-ping {
+  0% { transform: scale(0.8); opacity: 0.8; }
+  80%, 100% { transform: scale(1.4); opacity: 0; }
+}
+
+.audit-ping {
+  animation: audit-ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@keyframes audit-ping-delayed {
+  0% { transform: scale(0.6); opacity: 0.6; }
+  80%, 100% { transform: scale(1.6); opacity: 0; }
+}
+
+.audit-ping-delayed {
+  animation: audit-ping-delayed 2s cubic-bezier(0, 0, 0.2, 1) infinite 0.5s;
+}
+
+@keyframes audit-shake {
+  0%, 100% { transform: translateX(0) rotate(0); }
+  20% { transform: translateX(-3px) rotate(-1deg); }
+  40% { transform: translateX(3px) rotate(1deg); }
+  60% { transform: translateX(-2px) rotate(-0.5deg); }
+  80% { transform: translateX(2px) rotate(0.5deg); }
+}
+
+.audit-shake {
+  animation: audit-shake 0.4s ease-in-out infinite;
+}
+
+@keyframes scan-left {
+  0%, 100% { transform: translateX(0) rotate(0); opacity: 0.6; }
+  50% { transform: translateX(8px) rotate(5deg); opacity: 1; }
+}
+
+.audit-scan-left {
+  animation: scan-left 1.2s ease-in-out infinite;
+}
+
+@keyframes scan-right {
+  0%, 100% { transform: translateX(0) rotate(0); opacity: 0.6; }
+  50% { transform: translateX(-8px) rotate(-5deg); opacity: 1; }
+}
+
+.audit-scan-right {
+  animation: scan-right 1.2s ease-in-out infinite 0.3s;
+}
+
+@keyframes audit-bar {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+.audit-bar {
+  animation: audit-bar 1s ease-in-out infinite;
+}
+
+@keyframes audit-bar-inner {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+.audit-bar-inner {
+  animation: audit-bar-inner 1.5s ease-in-out infinite;
+}
+
+@keyframes audit-overlay-in {
+  0% { opacity: 0; backdrop-filter: blur(0); }
+  100% { opacity: 1; backdrop-filter: blur(6px); }
+}
+
+.audit-overlay-bg {
+  animation: audit-overlay-in 0.4s ease-out;
+}

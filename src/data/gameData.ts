@@ -23,6 +23,50 @@ export interface Medicine {
   cost: number
 }
 
+export type BatchType = '正规' | '黑市'
+
+export interface MedicineStock {
+  id: string
+  medicineId: string
+  batchType: BatchType
+  quantity: number
+  purchasePrice: number
+  contaminationRate: number
+  purchasedAt: number
+}
+
+export interface BlackMarketOffer {
+  id: string
+  medicineId: string
+  batchType: BatchType
+  basePrice: number
+  minPrice: number
+  contaminationRate: number
+  quantity: number
+  sellerName: string
+  sellerQuote: string
+  expiresAt: number
+}
+
+export interface AuditEvent {
+  id: string
+  type: '检查' | '罚款' | '没收'
+  severity: 'low' | 'medium' | 'high'
+  description: string
+  coinsLost: number
+  stocksConfiscated: string[]
+  triggeredAt: number
+}
+
+export interface PlayerStats {
+  blackMarketPurchases: number
+  blackMarketSavings: number
+  contaminationIncidents: number
+  auditCount: number
+  totalFines: number
+  legitimateUses: number
+}
+
 export interface Symptom {
   id: string
   name: string
@@ -154,6 +198,119 @@ export function getSymptom(id: string): Symptom | undefined {
 
 export function getMedicine(id: string): Medicine | undefined {
   return medicines.find(m => m.id === id)
+}
+
+const blackMarketSellers = [
+  { name: '阴影·泽克斯', quotes: ['从废弃舱搞来的好货...', '官方价格都是智商税。', '这批纯度...你懂的。'] },
+  { name: '触手·莫格', quotes: ['我有渠道，你有星币。', '别问来源，问就是合法。', '污染率？一点点而已。'] },
+  { name: '独眼·维克', quotes: ['诊所采购价的三分之一。', '别被巡查舰看到就行。', '这批货刚从走私船下来。'] },
+  { name: '机械·艾琳', quotes: ['正规渠道要交税的哦~', '我保证90%是真的。', '老顾客了，给你优惠。'] },
+]
+
+export function generateBlackMarketOffer(medicineId?: string): BlackMarketOffer {
+  const med = medicineId
+    ? getMedicine(medicineId)
+    : medicines[Math.floor(Math.random() * medicines.length)]
+  if (!med) throw new Error('Invalid medicine')
+
+  const seller = blackMarketSellers[Math.floor(Math.random() * blackMarketSellers.length)]
+  const discount = 0.3 + Math.random() * 0.35
+  const basePrice = Math.floor(med.cost * (1 - discount))
+  const minPrice = Math.floor(basePrice * 0.65)
+  const contaminationRate = 0.15 + Math.random() * 0.35
+  const quantity = 2 + Math.floor(Math.random() * 5)
+
+  return {
+    id: `bmo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    medicineId: med.id,
+    batchType: '黑市',
+    basePrice,
+    minPrice,
+    contaminationRate,
+    quantity,
+    sellerName: seller.name,
+    sellerQuote: seller.quotes[Math.floor(Math.random() * seller.quotes.length)],
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  }
+}
+
+export function generateAllBlackMarketOffers(count: number = 3): BlackMarketOffer[] {
+  const shuffled = [...medicines].sort(() => Math.random() - 0.5)
+  const selected = shuffled.slice(0, Math.min(count, medicines.length))
+  return selected.map(m => generateBlackMarketOffer(m.id))
+}
+
+export function createStockFromOffer(
+  offer: BlackMarketOffer,
+  agreedPrice: number,
+  quantity: number
+): MedicineStock {
+  return {
+    id: `stock_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    medicineId: offer.medicineId,
+    batchType: offer.batchType,
+    quantity: Math.min(quantity, offer.quantity),
+    purchasePrice: agreedPrice,
+    contaminationRate: offer.contaminationRate,
+    purchasedAt: Date.now(),
+  }
+}
+
+export function createRegularStock(medicineId: string, quantity: number): MedicineStock {
+  const med = getMedicine(medicineId)
+  if (!med) throw new Error('Invalid medicine')
+  return {
+    id: `stock_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    medicineId,
+    batchType: '正规',
+    quantity,
+    purchasePrice: med.cost,
+    contaminationRate: 0,
+    purchasedAt: Date.now(),
+  }
+}
+
+export function shouldTriggerAudit(blackMarketUsageCount: number): boolean {
+  const baseChance = 0.08
+  const increasedChance = Math.min(0.02 * blackMarketUsageCount, 0.35)
+  return Math.random() < baseChance + increasedChance
+}
+
+export function generateAuditEvent(stockCount: number): AuditEvent {
+  const severityRoll = Math.random()
+  let severity: 'low' | 'medium' | 'high'
+  let type: '检查' | '罚款' | '没收'
+  let coinsLost = 0
+  let confiscated: string[] = []
+  let description = ''
+
+  if (severityRoll < 0.4) {
+    severity = 'low'
+    type = '检查'
+    description = '巡查员抽查了诊所，没有深入调查...'
+    coinsLost = Math.floor(20 + Math.random() * 40)
+  } else if (severityRoll < 0.8) {
+    severity = 'medium'
+    type = '罚款'
+    description = '星际卫生局发现账目异常，处以罚款！'
+    coinsLost = Math.floor(60 + Math.random() * 120)
+  } else {
+    severity = 'high'
+    type = '没收'
+    description = '稽查队破门而入，查获黑市药品！'
+    coinsLost = Math.floor(80 + Math.random() * 150)
+    confiscated = ['confiscated_' + Date.now()]
+  }
+
+  return {
+    id: `audit_${Date.now()}`,
+    type,
+    severity,
+    description,
+    coinsLost,
+    stocksConfiscated: confiscated,
+    triggeredAt: Date.now(),
+  }
 }
 
 let caseCounter = 0

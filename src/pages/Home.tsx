@@ -5,9 +5,13 @@ import AccidentOverlay from '@/components/AccidentOverlay'
 import EquipmentPanel from '@/components/EquipmentPanel'
 import PlayerProgress from '@/components/PlayerProgress'
 import DiagnosisResult from '@/components/DiagnosisResult'
+import BlackMarketDealer from '@/components/BlackMarketDealer'
+import InventoryPanel from '@/components/InventoryPanel'
+import AuditOverlay from '@/components/AuditOverlay'
+import RiskStats from '@/components/RiskStats'
 import { useGameStore } from '@/store/useGameStore'
 import { getBreed } from '@/data/gameData'
-import { Cross, Zap, FlaskConical } from 'lucide-react'
+import { Cross, Zap, FlaskConical, Skull, Package } from 'lucide-react'
 
 export default function Home() {
   const activeCaseId = useGameStore(s => s.activeCaseId)
@@ -15,6 +19,8 @@ export default function Home() {
   const generateNewCase = useGameStore(s => s.generateNewCase)
   const loadTestCases = useGameStore(s => s.loadTestCases)
   const resetGame = useGameStore(s => s.resetGame)
+  const openBlackMarket = useGameStore(s => s.openBlackMarket)
+  const toggleInventory = useGameStore(s => s.toggleInventory)
 
   const activeCase = cases.find(c => c.id === activeCaseId)
   const breed = activeCase ? getBreed(activeCase.breedId) : null
@@ -33,11 +39,27 @@ export default function Home() {
             ALIEN PET CLINIC v2.7
           </span>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs text-gray-500">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 text-xs text-gray-500 mr-2">
             <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
             <span>在线</span>
           </div>
+          <button
+            onClick={toggleInventory}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-900/30 border border-cyan-700/30 text-cyan-400 text-xs hover:bg-cyan-900/50 transition-colors"
+            title="药品库存管理"
+          >
+            <Package className="w-3 h-3" />
+            库存
+          </button>
+          <button
+            onClick={openBlackMarket}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-900/30 border border-red-700/30 text-red-400 text-xs hover:bg-red-900/50 transition-colors animate-pulse-slow"
+            title="黑市药店（含风险）"
+          >
+            <Skull className="w-3 h-3" />
+            黑市药店
+          </button>
           <button
             onClick={loadTestCases}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-900/30 border border-purple-700/30 text-purple-400 text-xs hover:bg-purple-900/50 transition-colors"
@@ -102,6 +124,17 @@ export default function Home() {
                     <span>→</span>
                     <span>💊 治疗处理</span>
                   </div>
+                  <div className="mt-8 p-4 bg-gray-900/40 border border-gray-800/30 rounded-xl max-w-md">
+                    <div className="text-xs text-yellow-500/80 mb-2 font-display tracking-wider">
+                      💡 星币经济新玩法
+                    </div>
+                    <div className="text-[11px] text-gray-500 space-y-1 text-left">
+                      <p>• <span className="text-cyan-500">正规药品</span>：品质保证，零污染，价格较高</p>
+                      <p>• <span className="text-red-500">黑市药品</span>：可砍价更便宜，但有<span className="text-orange-500">污染率</span></p>
+                      <p>• 频繁用黑市会触发<span className="text-red-500">星际卫生局审查</span>（罚款/没收）</p>
+                      <p>• 点击顶部 <Package className="w-3 h-3 inline text-cyan-400" /> 库存 或 <Skull className="w-3 h-3 inline text-red-400" /> 黑市 体验</p>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -111,6 +144,9 @@ export default function Home() {
         <aside className="w-56 flex-shrink-0 border-l border-cyan-900/30 bg-gray-950/40 p-4 space-y-4 overflow-y-auto">
           <PlayerProgress />
           <div className="border-t border-gray-800/50 pt-4">
+            <RiskStats />
+          </div>
+          <div className="border-t border-gray-800/50 pt-4">
             <EquipmentPanel />
           </div>
         </aside>
@@ -118,6 +154,9 @@ export default function Home() {
 
       <AccidentOverlay />
       <DiagnosisResult />
+      <BlackMarketDealer />
+      <InventoryPanel />
+      <AuditOverlay />
     </div>
   )
 }

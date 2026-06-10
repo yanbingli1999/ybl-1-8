@@ -7,12 +7,21 @@ import {
   type DiagnosisResult,
   type ActionType,
   type AccidentType,
+  type MedicineStock,
+  type BlackMarketOffer,
+  type AuditEvent,
+  type PlayerStats,
   initialEquipment,
   generatePetCase,
   generateInitialCases,
   generateTestCases,
   getDisease,
   getMedicine,
+  generateAllBlackMarketOffers,
+  createStockFromOffer,
+  createRegularStock,
+  shouldTriggerAudit,
+  generateAuditEvent,
 } from '@/data/gameData'
 
 interface GameState {
@@ -28,6 +37,17 @@ interface GameState {
   showMedicineSelector: boolean
   pendingAction: 'medicate' | 'inject' | 'feed' | null
 
+  stocks: MedicineStock[]
+  showBlackMarket: boolean
+  blackMarketOffers: BlackMarketOffer[]
+  selectedStockId: string | null
+  showInventory: boolean
+
+  auditEvent: AuditEvent | null
+  showAudit: boolean
+  playerStats: PlayerStats
+  blackMarketUsageCount: number
+
   selectCase: (id: string) => void
   examine: () => void
   medicate: () => void
@@ -36,13 +56,24 @@ interface GameState {
   isolate: () => void
   selectMedicine: (id: string) => void
   cancelMedicineSelect: () => void
-  performTreatment: (action: ActionType, medicineId?: string | null) => void
+  performTreatment: (action: ActionType, stockId?: string | null) => void
+  selectStock: (stockId: string) => void
   repairEquipment: (id: string) => void
   dismissResult: () => void
   dismissAccident: () => void
   generateNewCase: () => void
   loadTestCases: () => void
   resetGame: () => void
+
+  openBlackMarket: () => void
+  closeBlackMarket: () => void
+  refreshBlackMarketOffers: () => void
+  negotiateOffer: (offerId: string, bidPrice: number, quantity: number) => { success: boolean; message: string }
+  buyFromBlackMarket: (offerId: string, agreedPrice: number, quantity: number) => boolean
+  buyRegularMedicine: (medicineId: string, quantity: number) => boolean
+  toggleInventory: () => void
+  closeInventory: () => void
+  dismissAudit: () => void
 }
 
 const initialPlayer: Player = {
@@ -53,6 +84,23 @@ const initialPlayer: Player = {
   misdiagnosed: 0,
   totalIncome: 0,
 }
+
+const initialPlayerStats: PlayerStats = {
+  blackMarketPurchases: 0,
+  blackMarketSavings: 0,
+  contaminationIncidents: 0,
+  auditCount: 0,
+  totalFines: 0,
+  legitimateUses: 0,
+}
+
+const initialStocks: MedicineStock[] = [
+  createRegularStock('stabilizer', 3),
+  createRegularStock('gravity_pill', 3),
+  createRegularStock('cosmic_kibble', 5),
+  createRegularStock('soft_syrup', 2),
+  createRegularStock('shine_serum', 2),
+]
 
 const expPerLevel = 100
 
@@ -101,6 +149,17 @@ export const useGameStore = create<GameState>((set, get) => ({
   showMedicineSelector: false,
   pendingAction: null,
 
+  stocks: initialStocks.map(s => ({ ...s })),
+  showBlackMarket: false,
+  blackMarketOffers: [],
+  selectedStockId: null,
+  showInventory: false,
+
+  auditEvent: null,
+  showAudit: false,
+  playerStats: { ...initialPlayerStats },
+  blackMarketUsageCount: 0,
+
   selectCase: (id: string) => {
     const state = get()
     if (state.gamePhase === 'accident' || state.gamePhase === 'result') return
@@ -109,6 +168,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       gamePhase: 'diagnosing',
       showMedicineSelector: false,
       selectedMedicineId: null,
+      selectedStockId: null,
       pendingAction: null,
     })
   },
@@ -149,50 +209,24 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   selectMedicine: (id: string) => {
+  },
+
+  cancelMedicineSelect: () => {
+    set({ showMedicineSelector: false, selectedMedicineId: null, selectedStockId: null, pendingAction: null })
+  },
+
+  selectStock: (stockId: string) => {
     const state = get()
     const action = state.pendingAction
     if (!action) return
 
-    const medicine = getMedicine(id)
-    if (medicine && state.player.coins < medicine.cost) {
-      const activeCase = state.cases.find(c => c.id === state.activeCaseId)
-      if (!activeCase) return
+    const stock = state.stocks.find(s => s.id === stockId)
+    if (!stock || stock.quantity <= 0) return
 
-      const disease = getDisease(activeCase.diseaseId)
-      const itemType = action === 'feed' ? '食物' : '药品'
-      const result: DiagnosisResult = {
-        success: false,
-        diseaseName: disease?.name || '',
-        actionTaken: action,
-        correctAction: disease?.correctAction || 'medicate',
-        medicineUsed: id,
-        correctMedicine: disease?.medicineId || null,
-        coinsEarned: 0,
-        medicineCost: medicine.cost,
-        accidentType: null,
-        damagedEquipment: null,
-        message: `星币不足！${medicine.name} 需要 ${medicine.cost} ⬡，你只有 ${state.player.coins} ⬡`,
-        errorType: 'funds',
-      }
-
-      set({
-        gamePhase: 'result',
-        diagnosisResult: result,
-        showMedicineSelector: false,
-        selectedMedicineId: null,
-        pendingAction: null,
-      })
-      return
-    }
-
-    get().performTreatment(action, id)
+    state.performTreatment(action, stockId)
   },
 
-  cancelMedicineSelect: () => {
-    set({ showMedicineSelector: false, selectedMedicineId: null, pendingAction: null })
-  },
-
-  performTreatment: (action: ActionType, medicineId?: string | null) => {
+  performTreatment: (action: ActionType, stockId?: string | null) => {
     const state = get()
     const activeCase = state.cases.find(c => c.id === state.activeCaseId)
     if (!activeCase) return
@@ -201,24 +235,53 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (!disease) return
 
     const requiredEquip = state.equipment.find(e => e.requiredAction === action)
-    if (requiredEquip?.status !== 'normal') return
+    if (requiredEquip?.status !== 'normal' && action !== 'examine') return
+
+    let usedStock: MedicineStock | undefined = undefined
+    let medicineCost = 0
+    let medicineId: string | null = null
+
+    if (stockId) {
+      usedStock = state.stocks.find(s => s.id === stockId)
+      if (!usedStock || usedStock.quantity <= 0) return
+      medicineCost = usedStock.purchasePrice
+      medicineId = usedStock.medicineId
+    }
 
     const actionCorrect = action === disease.correctAction
     const needsMedicine = disease.medicineId !== null
-    const medicine = medicineId ? getMedicine(medicineId) : null
-    const medicineCorrect = !needsMedicine || (medicineId !== undefined && medicineId === disease.medicineId)
-    const medicineCost = medicine?.cost || 0
+    const medicineCorrect = !needsMedicine || (medicineId !== null && medicineId === disease.medicineId)
 
-    let errorType: 'action' | 'medicine' | null = null
+    let errorType: 'action' | 'medicine' | 'funds' | null = null
     if (!actionCorrect) errorType = 'action'
     else if (actionCorrect && !medicineCorrect) errorType = 'medicine'
 
-    const isCorrect = actionCorrect && medicineCorrect
+    let isCorrect = actionCorrect && medicineCorrect
+
+    let contaminationTriggered = false
+    let contaminationMessage = ''
+    let auditTriggered = false
+
+    if (isCorrect && usedStock?.batchType === '黑市') {
+      if (Math.random() < usedStock.contaminationRate) {
+        isCorrect = false
+        contaminationTriggered = true
+        contaminationMessage = `黑市「${getMedicine(usedStock.medicineId)?.name || '药品'}」遭到污染！`
+        errorType = 'medicine'
+      }
+    }
+
+    if (usedStock?.batchType === '黑市' && !auditTriggered) {
+      const nextUsageCount = state.blackMarketUsageCount + 1
+      if (shouldTriggerAudit(nextUsageCount)) {
+        auditTriggered = true
+      }
+    }
 
     if (isCorrect) {
       const coinsEarned = getCoinsForUrgency(activeCase.urgency)
       const expGain = activeCase.urgency === 'high' ? 30 : activeCase.urgency === 'medium' ? 20 : 10
-      const netCoins = coinsEarned - medicineCost
+      const netCoins = coinsEarned
       const newExp = state.player.exp + expGain
       const levelUp = newExp >= expPerLevel
       const newLevel = levelUp ? state.player.level + 1 : state.player.level
@@ -228,29 +291,48 @@ export const useGameStore = create<GameState>((set, get) => ({
         c.id === activeCase.id ? { ...c, status: 'cured' as const } : c
       )
 
+      const updatedStocks = usedStock
+        ? state.stocks.map(s =>
+            s.id === usedStock.id ? { ...s, quantity: s.quantity - 1 } : s
+          ).filter(s => s.quantity > 0)
+        : state.stocks
+
       const itemType = action === 'feed' ? '食物' : action === 'inject' ? '注射剂' : '药品'
       let message = `诊断正确！${activeCase.petName} 的「${disease.name}」已治愈！`
-      if (medicineCost > 0) {
-        message += `（扣除${itemType}费 ${medicineCost} ⬡）`
+      if (usedStock) {
+        message += `（使用${usedStock.batchType}${itemType}）`
       }
+
+      const batchBonus = usedStock?.batchType === '黑市'
+        ? ` [黑市${itemType}，节省 ${(getMedicine(usedStock.medicineId)?.cost || 0) - usedStock.purchasePrice} ⬡]`
+        : ''
 
       const result: DiagnosisResult = {
         success: true,
         diseaseName: disease.name,
         actionTaken: action,
         correctAction: disease.correctAction,
-        medicineUsed: medicineId || null,
+        medicineUsed: medicineId,
         correctMedicine: disease.medicineId,
         coinsEarned: netCoins,
         medicineCost,
         accidentType: null,
         damagedEquipment: null,
-        message,
+        message: message + batchBonus,
         errorType: null,
+      }
+
+      const newStats = { ...state.playerStats }
+      if (usedStock?.batchType === '黑市') {
+        const origMed = getMedicine(usedStock.medicineId)
+        newStats.blackMarketSavings += (origMed?.cost || 0) - usedStock.purchasePrice
+      } else if (usedStock) {
+        newStats.legitimateUses += 1
       }
 
       set({
         cases: updatedCases,
+        stocks: updatedStocks,
         player: {
           ...state.player,
           coins: state.player.coins + netCoins,
@@ -263,11 +345,37 @@ export const useGameStore = create<GameState>((set, get) => ({
         diagnosisResult: result,
         showMedicineSelector: false,
         selectedMedicineId: null,
+        selectedStockId: null,
         pendingAction: null,
+        playerStats: newStats,
+        blackMarketUsageCount: usedStock?.batchType === '黑市' ? state.blackMarketUsageCount + 1 : state.blackMarketUsageCount,
       })
+
+      if (auditTriggered) {
+        setTimeout(() => {
+          const audit = generateAuditEvent(updatedStocks.filter(s => s.batchType === '黑市').length)
+          let finalStocks = [...updatedStocks]
+          if (audit.stocksConfiscated.length > 0) {
+            finalStocks = finalStocks.filter(s => s.batchType !== '黑市')
+          }
+          const auditStats = { ...get().playerStats }
+          auditStats.auditCount += 1
+          auditStats.totalFines += audit.coinsLost
+          set({
+            auditEvent: audit,
+            showAudit: true,
+            stocks: finalStocks,
+            player: {
+              ...get().player,
+              coins: Math.max(0, get().player.coins - audit.coinsLost),
+            },
+            playerStats: auditStats,
+          })
+        }, 800)
+      }
     } else {
       const penalty = getPenaltyForAccident(activeCase.urgency)
-      const totalDeduction = penalty + medicineCost
+      const totalDeduction = penalty
       const damagedEquipId = disease.accidentType === 'bite'
         ? requiredEquip?.id || null
         : null
@@ -282,17 +390,25 @@ export const useGameStore = create<GameState>((set, get) => ({
           )
         : state.equipment
 
+      const updatedStocks = usedStock
+        ? state.stocks.map(s =>
+            s.id === usedStock.id ? { ...s, quantity: s.quantity - 1 } : s
+          ).filter(s => s.quantity > 0)
+        : state.stocks
+
       let message = ''
       const itemType = action === 'feed' ? '食物' : action === 'inject' ? '注射剂' : '药品'
-      if (errorType === 'action') {
+      if (contaminationTriggered) {
+        message = contaminationMessage
+      } else if (errorType === 'action') {
         message = `误诊！${activeCase.petName} 患的是「${disease.name}」，应该${getActionLabel(disease.correctAction)}而不是${getActionLabel(action)}！`
-        if (medicineCost > 0) {
-          message += `（扣除${itemType}费 ${medicineCost} ⬡）`
-        }
       } else if (errorType === 'medicine') {
         const correctMed = disease.medicineId ? getMedicine(disease.medicineId) : null
         const usedMed = medicineId ? getMedicine(medicineId) : null
-        message = `用错${itemType}了！${activeCase.petName} 患的是「${disease.name}」，应该用「${correctMed?.name || '正确物品'}」而不是「${usedMed?.name || '未知物品'}」！（扣除${itemType}费 ${medicineCost} ⬡）`
+        message = `用错${itemType}了！${activeCase.petName} 患的是「${disease.name}」，应该用「${correctMed?.name || '正确物品'}」而不是「${usedMed?.name || '未知物品'}」！`
+      }
+      if (usedStock) {
+        message += `（使用${usedStock.batchType}${itemType}已消耗）`
       }
 
       const result: DiagnosisResult = {
@@ -300,7 +416,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         diseaseName: disease.name,
         actionTaken: action,
         correctAction: disease.correctAction,
-        medicineUsed: medicineId || null,
+        medicineUsed: medicineId,
         correctMedicine: disease.medicineId,
         coinsEarned: -totalDeduction,
         medicineCost,
@@ -310,9 +426,16 @@ export const useGameStore = create<GameState>((set, get) => ({
         errorType,
       }
 
+      const newStats = { ...state.playerStats }
+      if (contaminationTriggered) newStats.contaminationIncidents += 1
+      if (usedStock?.batchType === '黑市') {
+        newStats.blackMarketSavings += 0
+      }
+
       set({
         cases: updatedCases,
         equipment: updatedEquipment,
+        stocks: updatedStocks,
         player: {
           ...state.player,
           coins: Math.max(0, state.player.coins - totalDeduction),
@@ -323,8 +446,34 @@ export const useGameStore = create<GameState>((set, get) => ({
         diagnosisResult: result,
         showMedicineSelector: false,
         selectedMedicineId: null,
+        selectedStockId: null,
         pendingAction: null,
+        playerStats: newStats,
+        blackMarketUsageCount: usedStock?.batchType === '黑市' ? state.blackMarketUsageCount + 1 : state.blackMarketUsageCount,
       })
+
+      if (auditTriggered) {
+        setTimeout(() => {
+          const audit = generateAuditEvent(updatedStocks.filter(s => s.batchType === '黑市').length)
+          let finalStocks = [...updatedStocks]
+          if (audit.stocksConfiscated.length > 0) {
+            finalStocks = finalStocks.filter(s => s.batchType !== '黑市')
+          }
+          const auditStats = { ...get().playerStats }
+          auditStats.auditCount += 1
+          auditStats.totalFines += audit.coinsLost
+          set({
+            auditEvent: audit,
+            showAudit: true,
+            stocks: finalStocks,
+            player: {
+              ...get().player,
+              coins: Math.max(0, get().player.coins - audit.coinsLost),
+            },
+            playerStats: auditStats,
+          })
+        }, 800)
+      }
     }
   },
 
@@ -391,6 +540,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       diagnosisResult: null,
       showMedicineSelector: false,
       selectedMedicineId: null,
+      selectedStockId: null,
       pendingAction: null,
     })
   },
@@ -413,7 +563,159 @@ export const useGameStore = create<GameState>((set, get) => ({
       },
       showMedicineSelector: false,
       selectedMedicineId: null,
+      selectedStockId: null,
       pendingAction: null,
+      stocks: initialStocks.map(s => ({ ...s })),
+      showBlackMarket: false,
+      blackMarketOffers: [],
+      showInventory: false,
+      auditEvent: null,
+      showAudit: false,
+      playerStats: { ...initialPlayerStats },
+      blackMarketUsageCount: 0,
+    })
+  },
+
+  openBlackMarket: () => {
+    const state = get()
+    set({
+      showBlackMarket: true,
+      blackMarketOffers: state.blackMarketOffers.length > 0
+        ? state.blackMarketOffers
+        : generateAllBlackMarketOffers(3),
+    })
+  },
+
+  closeBlackMarket: () => {
+    set({ showBlackMarket: false })
+  },
+
+  refreshBlackMarketOffers: () => {
+    set({ blackMarketOffers: generateAllBlackMarketOffers(3)
+    })
+  },
+
+  negotiateOffer: (offerId: string, bidPrice: number, quantity: number) => {
+    const offer = get().blackMarketOffers.find(o => o.id === offerId)
+    if (!offer) return { success: false, message: '报价不存在' }
+
+    const totalCost = bidPrice * quantity
+    if (bidPrice < offer.minPrice) {
+      return {
+        success: false,
+        message: `出价太低！卖家最低接受 ${offer.minPrice} ⬡ / 个，总价 ${offer.minPrice * quantity} ⬡`,
+      }
+    }
+
+    const state = get()
+    if (state.player.coins < totalCost) {
+      return {
+        success: false,
+        message: `星币不足！需要 ${totalCost} ⬡，你只有 ${state.player.coins} ⬡`,
+      }
+    }
+
+    return {
+      success: true,
+      message: `达成协议！${quantity} 个，总价 ${totalCost} ⬡`,
+    }
+  },
+
+  buyFromBlackMarket: (offerId: string, agreedPrice: number, quantity: number) => {
+    const state = get()
+    const offer = state.blackMarketOffers.find(o => o.id === offerId)
+    if (!offer) return false
+
+    const totalCost = agreedPrice * quantity
+    if (state.player.coins < totalCost) return false
+    if (agreedPrice < offer.minPrice) return false
+    if (quantity <= 0 || quantity > offer.quantity) return false
+
+    const newStock = createStockFromOffer(offer, agreedPrice, quantity)
+
+    const existingSameStock = state.stocks.find(
+      s => s.medicineId === newStock.medicineId
+        && s.batchType === newStock.batchType
+        && s.purchasePrice === newStock.purchasePrice
+        && s.contaminationRate === newStock.contaminationRate
+    )
+
+    let updatedStocks: MedicineStock[]
+    if (existingSameStock) {
+      updatedStocks = state.stocks.map(s =>
+        s.id === existingSameStock.id
+          ? { ...s, quantity: s.quantity + newStock.quantity }
+          : s
+      )
+    } else {
+      updatedStocks = [...state.stocks, newStock]
+    }
+
+    const updatedOffers = state.blackMarketOffers.map(o =>
+      o.id === offerId
+        ? { ...o, quantity: o.quantity - quantity }
+        : o
+    ).filter(o => o.quantity > 0)
+
+    const med = getMedicine(offer.medicineId)
+    const savings = ((med?.cost || 0) - agreedPrice) * quantity
+
+    const newStats = { ...state.playerStats }
+    newStats.blackMarketPurchases += quantity
+    newStats.blackMarketSavings += savings
+
+    set({
+      stocks: updatedStocks,
+      blackMarketOffers: updatedOffers,
+      player: { ...state.player, coins: state.player.coins - totalCost },
+      playerStats: newStats,
+    })
+
+    return true
+  },
+
+  buyRegularMedicine: (medicineId: string, quantity: number) => {
+    const state = get()
+    const med = getMedicine(medicineId)
+    if (!med) return false
+
+    const totalCost = med.cost * quantity
+    if (state.player.coins < totalCost) return false
+
+    const existingStock = state.stocks.find(
+      s => s.medicineId === medicineId && s.batchType === '正规'
+    )
+
+    let updatedStocks: MedicineStock[]
+    if (existingStock) {
+      updatedStocks = state.stocks.map(s =>
+        s.id === existingStock.id
+          ? { ...s, quantity: s.quantity + quantity }
+          : s
+      )
+    } else {
+      updatedStocks = [...state.stocks, createRegularStock(medicineId, quantity)]
+    }
+
+    set({
+      stocks: updatedStocks,
+      player: { ...state.player, coins: state.player.coins - totalCost },
+    })
+    return true
+  },
+
+  toggleInventory: () => {
+    set(s => ({ showInventory: !s.showInventory }))
+  },
+
+  closeInventory: () => {
+    set({ showInventory: false })
+  },
+
+  dismissAudit: () => {
+    set({
+      auditEvent: null,
+      showAudit: false,
     })
   },
 }))
