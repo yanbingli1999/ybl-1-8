@@ -1,5 +1,5 @@
 import { useGameStore } from '@/store/useGameStore'
-import { getBreed, getMedicine } from '@/data/gameData'
+import { getBreed, getMedicine, getActionForMedicine } from '@/data/gameData'
 import type { ActionType, MedicineStock } from '@/data/gameData'
 import {
   Search, Pill, Syringe, UtensilsCrossed, ShieldAlert, X, Package, AlertTriangle, Shield
@@ -63,6 +63,10 @@ export default function TreatmentPanel() {
   for (const stock of stocks) {
     const med = getMedicine(stock.medicineId)
     if (!med) continue
+    if (pendingAction) {
+      const stockAction = getActionForMedicine(stock.medicineId)
+      if (stockAction !== pendingAction) continue
+    }
     availableStocks.push({
       ...stock,
       medName: med.name,
@@ -149,7 +153,7 @@ export default function TreatmentPanel() {
           {availableStocks.length === 0 ? (
             <div className="space-y-2 py-4">
               <div className="text-center text-xs text-gray-500 py-3">
-                库存为空，请先采购药品
+                {pendingAction === 'feed' ? '食物库存为空，请先采购' : pendingAction === 'inject' ? '注射剂库存为空，请先采购' : '药品库存为空，请先采购'}
               </div>
               <div className="flex gap-2">
                 <button

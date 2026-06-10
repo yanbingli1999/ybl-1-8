@@ -147,6 +147,18 @@ export const medicines: Medicine[] = [
   { id: 'shine_serum', name: '闪光血清', effect: '驱散暗影', color: '#ffdd00', cost: 40 },
 ]
 
+export const medicineActionMap: Record<string, ActionType> = {
+  stabilizer: 'inject',
+  gravity_pill: 'medicate',
+  cosmic_kibble: 'feed',
+  soft_syrup: 'medicate',
+  shine_serum: 'inject',
+}
+
+export function getActionForMedicine(medicineId: string): ActionType | undefined {
+  return medicineActionMap[medicineId]
+}
+
 export const symptoms: Symptom[] = [
   { id: 'spotted_skin', name: '斑点皮肤', description: '皮肤上出现闪烁的分裂斑点', vitals: '细胞分裂速率: 900%' },
   { id: 'rising_body', name: '身体上升', description: '宠物不受控制地向上飘浮', vitals: '重力系数: -2.3' },
